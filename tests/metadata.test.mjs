@@ -78,6 +78,36 @@ test('unavailable sources, missing matches and numbered episodes do not manufact
   assert.equal((await lookup({ url: input.url, season: 2 })).releaseYear, null);
 });
 
+test('Kinopoisk titles keep the earliest film premiere and a selected season uses only its own year', async () => {
+  const build = (kind, entity) => createMetadataLookup({
+    readCard: async () => ({ id: '123', kind, russianTitle: 'Из карточки', originalTitle: 'Card', releaseYear: 2025, premiereDate: '2025-01-02' }),
+    fetchImpl: async url => Response.json(url.searchParams.get('action') === 'query' ? { query: { search: [{ title: entity.id }] } }
+      : { entities: url.searchParams.get('ids') === 'Q3' ? { Q3: season } : { [entity.id]: entity } }) });
+  const f = await build('film', film)({ url: input.url });
+  assert.equal(f.title, 'Из карточки (Card)'); assert.equal(f.premiereDate, '2024-12-01'); assert.equal(f.releaseYear, 2024);
+  const lookup = build('series', series);
+  const selected = await lookup({ url: input.url, season: 2 });
+  assert.equal(selected.title, 'Из карточки, 2 сезон (Card)'); assert.equal(selected.releaseYear, 2022);
+  assert.equal((await lookup({ url: input.url, season: 3 })).releaseYear, null);
+});
+
+test('failed lookups can retry, mismatched cards are ignored and either source can work alone', async () => {
+  let online = false;
+  const lookup = createMetadataLookup({ readCard: async () => ({ id: '999', kind: 'series', russianTitle: 'Чужой сериал' }),
+    fetchImpl: async url => {
+      if (!online) throw new Error('offline');
+      return Response.json(url.searchParams.get('action') === 'query' ? { query: { search: [{ title: 'Q1' }] } } : { entities: { Q1: film } });
+    } });
+  await assert.rejects(lookup(input), e => e.status === 502);
+  online = true;
+  assert.equal((await lookup(input)).title, 'Тестовый фильм (Original)');
+  const justCard = createMetadataLookup({ readCard: async () => ({ id: '123', kind: 'series', russianTitle: 'Сериал', originalTitle: '', releaseYear: 2020 }),
+    fetchImpl: async () => { throw new Error('offline'); } });
+  assert.equal((await justCard(input)).title, 'Сериал');
+  const unconfirmed = await justCard({ ...input, season: 2 });
+  assert.equal(unconfirmed.releaseYear, null); assert.match(unconfirmed.warnings.join(' '), /сезона/);
+});
+
 test('verified home catalog keeps reviewed first-premiere and season exceptions available offline', async () => {
   const catalog = JSON.parse(readFileSync(new URL('../metadata-catalog.json', import.meta.url), 'utf8'));
   const lookup = createMetadataLookup({ catalog, fetchImpl: () => { throw new Error('Must not access network'); }, now: () => Date.parse('2026-10-17') });

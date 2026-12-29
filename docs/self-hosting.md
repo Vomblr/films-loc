@@ -12,7 +12,7 @@ The server reads the following environment variables. It does not load `.env` fi
 | `PORT` | `8766` | HTTP port. |
 | `FILMS_DATA_DIR` | `<project>/data` | SQLite, backups, and runtime files. Use an absolute path for predictable service setups. |
 | `FILMS_AVAILABILITY_NETWORK` | enabled | Set to `0` to disable outbound Kinopoisk availability checks and background sweeps. Cached results and manual choices remain readable. |
-| `FILMS_RATINGS_NETWORK` | enabled | Set to `0` to disable rating/review/description lookups and their background sweeps. Previously cached fields remain readable. This is independent of streaming-availability checks. |
+| `FILMS_RATINGS_NETWORK` | enabled | Set to `0` to disable Kinopoisk card and review requests, including titles, dates, scores, descriptions and background sweeps. Cached fields remain readable. Wikidata and streaming availability are independent. |
 
 ### Windows
 
@@ -84,7 +84,7 @@ Open the site in Safari, then use **Share → Add to Home Screen**. A web manife
 | Local browser cannot connect | Node.js 24 is installed; the chosen port is free; inspect the terminal or `data/server-error.log`. |
 | PC works, phone does not | LAN binding, same network, firewall scope, guest-network isolation, and PC sleep state. |
 | IP works, name does not | Local DNS record and the DNS resolver used by the device. |
-| Metadata fields stay empty | Inspect the message under the form. Wikidata might have no exact match, original title, or season date. Manual entry still works. |
+| Metadata fields stay empty | Use **Заполнить** to retry. If the title field still contains a link, **+** retries before saving. A source may lack a title or a season date. Manual entry still works. |
 | Kinopoisk shows a question mark | The source could not confirm an offer. Open the editor to retry, inspect the check time, or set a manual confirmation. Challenges are never treated as proof of unavailability. |
 | A score or review counter shows `—` | The score may be unpublished, or the source could not provide the field. The editor can refresh the main card's Kinopoisk data. Missing values are not converted to zero. |
 | A description does not fill the note | The exact Kinopoisk card may have no public description or its response may be unavailable. Existing manual notes are preserved. You can always type your own text. |

@@ -1,15 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseKinopoiskRating, parseKinopoiskViewerReviews, parseKinopoiskDescription } from '../ratings-parser.mjs';
+import { parseKinopoiskCard, parseKinopoiskRating, parseKinopoiskViewerReviews, parseKinopoiskDescription } from '../ratings-parser.mjs';
+import { createMetadataLookup } from '../metadata.mjs';
 import { createRatingsLookup } from '../ratings.mjs';
 import { ratingPresentation, ratingLinks } from '../public/ratings.mjs';
 
-function card({ id = 461939, type = 'Film', value = 8.094, active = true, total = 147, description = 'Краткий сюжет', synopsis = 'Полный сюжет' } = {}) {
+function card({ id = 461939, type = 'Film', value = 8.094, active = true, total = 147, description = 'Краткий сюжет', synopsis = 'Полный сюжет', fields = {} } = {}) {
   const field = type === 'Film' ? 'film' : 'tvSeries';
   const state = { ROOT_QUERY: { [`${field}({"id":${id}})`]: { __ref: `${type}:${id}` } },
     [`${type}:${id}`]: { __typename: type, id, title: { original: 'A {quoted} "title"' }, shortDescription: description, synopsis, rating: {
       kinopoisk: { value, isActive: active, count: 822699 }, imdb: { value: 3.2, count: 12 }, worldwideCritics: { positiveCount: 143, negativeCount: 29 }
-    }, 'userReviews({"limit":0})': { total } } };
+    }, 'userReviews({"limit":0})': { total }, ...fields } };
   return `<script>window.Ya.__ssr_initial_data = ${JSON.stringify({ apolloState: state }).replaceAll('<', '\\u003c')};window.unexecuted=true;</script>`
     + `<script id="__NEXT_DATA__">${JSON.stringify({ props: { apolloState: { data: {} }, pageProps: { [field + 'Id']: id } } })}</script>`;
 }
@@ -20,6 +21,39 @@ function reviews({ id = 461939, positive = 117, negative = 7, neutral = 17, tota
     + counter('neg', 'Отрицательные', negative, 'bad') + counter('neut', 'Нейтральные', neutral, 'neutral') + '</ul>';
 }
 const input = { url: 'https://www.kinopoisk.ru/film/461939/?socialAlias=example' };
+
+test('card metadata follows the exact entity and uses broadcast or premiere dates, never production years', () => {
+  const fields = { title: { russian: 'Тест&nbsp;кино', original: 'Sample' }, productionYear: 2011,
+    worldPremiere: { incompleteDate: { accuracy: 'DAY', date: '2013-01-02' } }, releaseYears: [{ start: 2014 }, { start: 2012 }] };
+  const film = card({ fields, active: false });
+  assert.deepEqual(parseKinopoiskCard(film, 461939).metadata, { id: '461939', kind: 'film',
+    russianTitle: 'Тест кино', originalTitle: 'Sample', releaseYear: 2013, premiereDate: '2013-01-02' });
+  const series = parseKinopoiskCard(card({ type: 'TvSeries', fields }), 461939).metadata;
+  assert.equal(series.releaseYear, 2012); assert.equal(series.premiereDate, null);
+  assert.equal(parseKinopoiskCard(film, 55), null);
+  assert.equal(parseKinopoiskCard(film.replace('Film:461939', 'Film:999'), 461939), null);
+  assert.equal(parseKinopoiskCard(card({ fields: { productionYear: 2011 } }), 461939).metadata.releaseYear, null);
+});
+
+test('the add form shares a single card fetch and fills a series even with stalled Wikidata and no published score', async () => {
+  const body = { url: 'https://kinopoisk.ru/series/123/?socialAlias=example' };
+  const fields = { title: { russian: 'Сериал', original: 'Example' }, releaseYears: [{ start: 2026 }] };
+  const calls = [], saved = [];
+  const ratings = createRatingsLookup({ records: [{ id: '123', description: 'old', status: 'ok', attemptedAt: new Date().toISOString() }],
+    onResult: entry => saved.push(entry), fetchImpl: async url => {
+      calls.push(url.pathname); assert.equal(url.searchParams.has('socialAlias'), false);
+      return new Response(url.pathname.endsWith('/reviews/') ? reviews({ id: 123 }) : card({ id: 123, type: 'TvSeries', active: false, fields }));
+    } });
+  let cancelled = false;
+  const lookup = createMetadataLookup({ readCard: async url => (await ratings.lookup({ url })).cardMetadata,
+    fetchImpl: (_, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => { cancelled = true; reject(signal.reason); })) });
+  const [m, stats] = await Promise.all([lookup(body), ratings.lookup(body)]);
+  assert.equal(m.title, 'Сериал (Example)'); assert.equal(m.releaseYear, 2026); assert.equal(m.kinopoiskUrl, 'https://www.kinopoisk.ru/series/123/');
+  assert.equal(m.source, 'Кинопоиск'); assert.equal(stats.rating, null); assert.equal(stats.description, 'Краткий сюжет');
+  assert.equal(cancelled, true); assert.deepEqual(calls, ['/series/123/', '/film/123/reviews/']);
+  const offline = createRatingsLookup({ records: saved, enabled: false });
+  assert.equal((await offline.lookup(body)).cardMetadata.originalTitle, 'Example');
+});
 
 test('description uses the exact card independently of rating, prefers short text, and safely normalizes fallback text', () => {
   assert.deepEqual(parseKinopoiskDescription(card(), 461939), { text: 'Краткий сюжет', sourceField: 'shortDescription' });

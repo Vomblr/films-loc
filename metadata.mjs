@@ -43,6 +43,11 @@ export function metadataFromEntity(entity, input, seasonEntity = null) {
   const russianTitle = entity.labels?.ru?.value || '';
   const premiere = input.season ? firstDate(seasonEntity, 'P580') || firstDate(seasonEntity, 'P577')
     : firstDate(entity, kind === 'series' ? 'P580' : 'P577');
+  return makeMetadata(input, { kind, russianTitle, originalTitle, premiere,
+    source: 'Wikidata', sourceUrl: `https://www.wikidata.org/wiki/${entity.id}` });
+}
+
+function makeMetadata(input, { kind, russianTitle, originalTitle, premiere, source, sourceUrl }) {
   const warnings = [];
   if (!russianTitle) warnings.push('Русское название не найдено — введите его вручную.');
   if (!originalTitle) warnings.push('Оригинальное название не подтверждено — при необходимости добавьте его вручную.');
@@ -50,7 +55,7 @@ export function metadataFromEntity(entity, input, seasonEntity = null) {
   if (!russianTitle && !originalTitle) throw problem('Названия не найдены. Заполните карточку вручную.', 404);
   return { russianTitle, originalTitle, kind, season: input.season, releaseYear: premiere?.year ?? null, premiereDate: premiere?.date ?? null,
     yearKind: input.season ? 'season-release' : kind === 'series' ? 'series-start' : 'film-premiere',
-    kinopoiskUrl: `https://www.kinopoisk.ru/${kind}/${input.id}/`, source: 'Wikidata', sourceUrl: `https://www.wikidata.org/wiki/${entity.id}`,
+    kinopoiskUrl: `https://www.kinopoisk.ru/${kind}/${input.id}/`, source, sourceUrl,
     warnings };
 }
 
@@ -61,7 +66,7 @@ export function displayTitle(metadata) {
   return `${base}${season}${original && ru && original.toLocaleLowerCase('ru') !== ru.toLocaleLowerCase('ru') ? ` (${original})` : ''}`;
 }
 
-export function createMetadataLookup({ catalog = [], fetchImpl = fetch, now = Date.now } = {}) {
+export function createMetadataLookup({ catalog = [], readCard, fetchImpl = fetch, now = Date.now } = {}) {
   const verified = new Map(catalog.map(item => [`${item.id}:${item.season || ''}`, item]));
   const cache = new Map(), pending = new Map();
   let active = 0;
@@ -82,8 +87,7 @@ export function createMetadataLookup({ catalog = [], fetchImpl = fetch, now = Da
   async function entities(ids, signal) {
     return (await fetchJson({ action: 'wbgetentities', ids: ids.join('|'), props: 'labels|claims', languages: 'ru', }, signal)).entities || {};
   }
-  async function remote(input) {
-    const signal = AbortSignal.timeout(9500);
+  async function wikidata(input, signal) {
     try {
       const found = await fetchJson({ action: 'query', list: 'search', srsearch: `haswbstatement:P2603=${input.id}`, srprop: '', srlimit: '5' }, signal);
       const ids = (found.query?.search || []).map(r => r.title).filter(id => /^Q\d+$/.test(id));
@@ -104,6 +108,42 @@ export function createMetadataLookup({ catalog = [], fetchImpl = fetch, now = Da
       if (error.status) throw error;
       throw problem('Не удалось получить метаданные. Проверьте интернет или заполните название и год вручную.', 502);
     }
+  }
+  async function remote(input) {
+    const deadline = AbortSignal.timeout(9500);
+    if (!readCard) return wikidata(input, deadline);
+    // Both sources run within the same browser request budget. A complete series
+    // card does not need to wait for a slow or unavailable Wikidata query.
+    const stop = new AbortController();
+    const fallback = wikidata(input, AbortSignal.any([deadline, stop.signal])).catch(error => ({ error }));
+    let card;
+    try { card = await readCard(input.url); } catch { /* Wikidata can still resolve the ID. */ }
+    if (!card || card.id !== input.id || !['film', 'series'].includes(card.kind)) {
+      const result = await fallback;
+      if (result.error) throw result.error;
+      return result;
+    }
+    const { kind } = card;
+    if (input.season && kind !== 'series') {
+      stop.abort();
+      throw problem('Сезон можно выбрать только у сериала.');
+    }
+    const completeSeries = kind === 'series' && !input.season && card.russianTitle && card.originalTitle && card.releaseYear;
+    if (completeSeries) stop.abort();
+    const other = completeSeries ? null : await fallback;
+    const wiki = other?.kind === kind ? other : null;
+    let premiere = !input.season && card.releaseYear ? { year: card.releaseYear, date: card.premiereDate } : null;
+    // A festival date may precede the card's world premiere. A selected
+    // season must have its own verified date, never the start of the series.
+    const useWikiDate = wiki?.releaseYear && (!premiere || (kind === 'film' &&
+      (wiki.releaseYear < premiere.year || (wiki.releaseYear === premiere.year && wiki.premiereDate &&
+        (!premiere.date || wiki.premiereDate < premiere.date)))));
+    if (useWikiDate) premiere = { year: wiki.releaseYear, date: wiki.premiereDate };
+    const russianTitle = card.russianTitle || wiki?.russianTitle || '';
+    const originalTitle = card.originalTitle || wiki?.originalTitle || '';
+    const mixed = useWikiDate || russianTitle !== card.russianTitle || originalTitle !== card.originalTitle;
+    return makeMetadata(input, { kind, russianTitle, originalTitle, premiere,
+      source: mixed ? 'Кинопоиск и Wikidata' : 'Кинопоиск', sourceUrl: `https://www.kinopoisk.ru/${kind}/${input.id}/` });
   }
   return async body => {
     const input = parseKinopoiskInput(body), key = `${input.id}:${input.season || ''}`;

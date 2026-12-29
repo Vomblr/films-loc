@@ -111,9 +111,9 @@ Use `deleted: true` to move an entry to Trash, and `deleted: false` to restore i
 
 ## Release-year rules
 
-Film release dates are selected from non-deprecated `P577` statements; a regional preferred rank does not hide an earlier known festival premiere. Production/inception properties are not a release-year fallback. Series use `P580`; selected seasons must resolve to an explicit season entity before their date is used.
+The app compares a film's `worldPremiere` with the earliest non-deprecated Wikidata `P577` date, including festivals. Series use the earliest valid `releaseYears[].start`, then the card premiere or Wikidata `P580`. A selected season requires an explicit season entity with its own start or publication date. Production and inception dates are excluded.
 
-An exact public Kinopoisk ID match is required. Ambiguous matches fail with a manual-entry message. Network lookups have a time limit, bounded responses, at most three concurrent requests, in-flight deduplication, and a capped one-day memory cache. Reviewed local entries take precedence and carry their verification date.
+Reviewed local entries take precedence. For other IDs, metadata lookup reuses the ratings client's in-flight request or cached `cardMetadata` and starts a bounded Wikidata lookup in parallel. The matching Kinopoisk card supplies the preferred titles. A complete series card cancels the outstanding Wikidata request. An ambiguous Wikidata match is ignored. The metadata client limits concurrent lookups to three, deduplicates requests and caches successful results for up to one day. The form records a successful lookup only after applying it, so a failed read can be retried without automatically repeating a write.
 
 ## Boundaries
 

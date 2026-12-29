@@ -28,7 +28,7 @@ The header shows the application version and last deployment time in Moscow time
 | Capability | What it does |
 | --- | --- |
 | Fast entry | Add a title immediately, or expand the year, Kinopoisk link, and note fields. |
-| Metadata lookup | A Kinopoisk card ID resolves to Russian and original titles and a release year through a small reviewed cache or Wikidata. No API key. |
+| Metadata lookup | Paste a Kinopoisk link to fill Russian and original titles and a release year from the reviewed catalogue, the public card or Wikidata. No API key. |
 | Watch on Kinopoisk | Checks the public streaming catalogue when a link is added. A play button means confirmed availability; unavailable and unknown results stay distinct. |
 | Rating & viewer reviews | Automatically loads the Kinopoisk score and positive/negative viewer-review counts. Small colored badges keep them readable without a poster grid. |
 | Automatic descriptions | A Kinopoisk link fills the note with the matching card's short description, with a synopsis fallback. Your own note remains editable and is preserved. |
@@ -113,17 +113,17 @@ Use **Все типы / Фильмы / Сериалы** above the watch-status t
 
 ## How metadata works
 
-The input is a **Kinopoisk film or series card URL**, for example `https://www.kinopoisk.ru/film/447301/`. The app extracts the numeric ID and looks up an exact `P2603` match in Wikidata. It does not scrape a signed-in Kinopoisk session.
+The input is a **Kinopoisk film or series card URL**, for example `https://www.kinopoisk.ru/film/447301/`. The app strips sharing parameters and checks the reviewed catalogue first. For new links it reads the titles from the same public card as the score and description. A parallel Wikidata lookup matches the exact Kinopoisk ID (`P2603`) and can fill missing fields. A complete series card works even when Wikidata is offline.
 
 | Entry type | Year source |
 | --- | --- |
-| Film | Earliest known `publication date` (`P577`), including festival premieres when present. |
-| Series | First broadcast / `start time` (`P580`). |
+| Film | Earliest known date across the card's world premiere and Wikidata publication dates (`P577`), including festivals. |
+| Series | First year in the card's release ranges, falling back to its world premiere or Wikidata start time (`P580`). |
 | Selected season | The matching season entity's own start or publication date. |
 
 The production year is not used as a substitute. If a season date is missing, the app leaves its year empty rather than copying the series start year. Multiple or unconfirmed titles also remain editable, with an explanation in the form.
 
-Wikidata coverage is incomplete. The earliest known release can differ from a more complete film database, and planned dates can change. The form shows the source; check it when precision matters. Automatically fetched fields do not overwrite manual changes made during the request. **Заполнить** explicitly refills the title and year.
+Sources can be incomplete, and planned dates can change. The form shows the source and preserves edits made during the request. **Заполнить** explicitly refills the title and year. After an interrupted lookup, press **+** with the link still in the title field to retry and save, or enter a title manually.
 
 The small checked-in `metadata-catalog.json` contains only public examples. Remote results are cached in memory for up to a day.
 

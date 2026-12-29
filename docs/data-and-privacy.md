@@ -14,7 +14,7 @@ The checked-in `seed.json` is a demonstration authored for this repository. Its 
 | --- | --- | --- |
 | Uncached metadata lookup | `www.wikidata.org` | Public Kinopoisk ID, public entity IDs, and requested season relationships. |
 | Streaming availability check | Official Kinopoisk/HD pages and Yandex anonymous SSO hosts | Public card ID/URL and a fresh temporary anonymous session. The check also runs for existing linked titles. |
-| Rating / viewer-review / description check | Official Kinopoisk card and reviews pages, plus anonymous SSO hosts | Public title IDs/URLs. Aggregate scores/counts and the card's short description/synopsis are retained; viewer-review text and author profiles are not collected. |
+| Card metadata, rating, viewer reviews and description | Official Kinopoisk card and reviews pages, plus anonymous SSO hosts | Public title IDs/URLs without sharing parameters. The cache keeps titles, release information, aggregate scores/counts and the description. Viewer-review text and author profiles are excluded. |
 | Open Kinopoisk | `www.kinopoisk.ru` | The chosen public card URL. |
 | Click torrent | `t.me/torrents_2_bot` | Russian/original title and the stored release year in the `text` query parameter. |
 

@@ -67,8 +67,7 @@ function plainDescription(value) {
   return text.length > 3000 ? text.slice(0, 2999).replace(/[\ud800-\udbff]$/, '') + '…' : text;
 }
 
-export function parseKinopoiskDescription(html, id) {
-  const card = mainCardEntity(html, id);
+function descriptionFromCard(card) {
   if (!card) return null;
   for (const field of ['shortDescription', 'synopsis']) {
     const text = plainDescription(card.entity[field]);
@@ -77,8 +76,7 @@ export function parseKinopoiskDescription(html, id) {
   return { text: '', sourceField: null };
 }
 
-export function parseKinopoiskRating(html, id) {
-  const card = mainCardEntity(html, id);
+function ratingFromCard(card) {
   if (!card) return null;
   const { entity, type } = card;
   const rating = entity.rating?.kinopoisk;
@@ -87,11 +85,39 @@ export function parseKinopoiskRating(html, id) {
   const value = rating?.isActive === true && typeof rating.value === 'number' &&
     Number.isFinite(rating.value) && rating.value > 0 && rating.value <= 10 ? rating.value : null;
   return {
-    id, entityType: type, value,
+    id: entity.id, entityType: type, value,
     votes: nonnegativeInteger(rating?.count),
     reviewTotal: nonnegativeInteger(entity['userReviews({"limit":0})']?.total),
   };
 }
+
+function metadataFromCard({ entity, type }) {
+  const russianTitle = plainDescription(entity.title?.russian);
+  const originalTitle = plainDescription(entity.title?.original);
+  if (!russianTitle && !originalTitle) return null;
+  const kind = type === 'TvSeries' ? 'series' : 'film';
+  const validYear = year => Number.isInteger(year) && year >= 1888 && year <= 2100;
+  const premiere = entity.worldPremiere?.incompleteDate;
+  const date = typeof premiere?.date === 'string' ? premiere.date : '';
+  const year = /^(\d{4})(?:-|$)/.exec(date)?.[1];
+  const starts = kind === 'series' && Array.isArray(entity.releaseYears)
+    ? entity.releaseYears.map(range => range?.start).filter(validYear) : [];
+  const releaseYear = starts.length ? Math.min(...starts) : validYear(Number(year)) ? Number(year) : null;
+  const premiereDate = premiere?.accuracy === 'DAY' && Number(year) === releaseYear &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date ? date : null;
+  return { id: String(entity.id), kind, russianTitle, originalTitle, releaseYear, premiereDate };
+}
+
+// All three fields belong to the same verified entity, even when its score is hidden.
+export function parseKinopoiskCard(html, id) {
+  const card = mainCardEntity(html, id);
+  if (!card) return null;
+  return { rating: ratingFromCard(card), description: descriptionFromCard(card), metadata: metadataFromCard(card) };
+}
+
+export function parseKinopoiskDescription(html, id) { return descriptionFromCard(mainCardEntity(html, id)); }
+export function parseKinopoiskRating(html, id) { return ratingFromCard(mainCardEntity(html, id)); }
 
 function attribute(source, name) {
   const match = source.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));

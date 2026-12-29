@@ -12,7 +12,6 @@ import { createPlannedRefresh } from './planned-refresh.mjs';
 import { deploymentInfo } from './deployment.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const lookupMetadata = createMetadataLookup({ catalog: JSON.parse(readFileSync(path.join(root, 'metadata-catalog.json'), 'utf8')) });
 const dataDir = path.resolve(process.env.FILMS_DATA_DIR || path.join(root, 'data'));
 mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
 const deployment = deploymentInfo(root, dataDir);
@@ -51,6 +50,10 @@ const availability = createAvailabilityLookup({ records: availabilityCache, enab
 const ratingsCache = db.prepare('SELECT result FROM kinopoisk_ratings').all().flatMap(row => { try { return [JSON.parse(row.result)]; } catch { return []; } });
 const ratings = createRatingsLookup({ records: ratingsCache, enabled: process.env.FILMS_RATINGS_NETWORK !== '0',
   onResult: entry => db.prepare('INSERT INTO kinopoisk_ratings (id,result) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET result=excluded.result').run(entry.id, JSON.stringify(entry)) });
+const lookupMetadata = createMetadataLookup({
+  catalog: JSON.parse(readFileSync(path.join(root, 'metadata-catalog.json'), 'utf8')),
+  readCard: async url => (await ratings.lookup({ url })).cardMetadata,
+});
 function filmWithAvailability(row) {
   const film = toFilm(row);
   film.kinopoiskAvailability = film.kinopoiskAvailabilityOverride ? { status: film.kinopoiskAvailabilityOverride,

@@ -30,6 +30,7 @@ function showDeployment(info) {
   $('release-info').hidden = false;
 }
 let metadataTimer, metadataSequence = 0, metadataPending = null, metadataKey = '', adding = false;
+let lookupFailed = false;
 let autoTitle = null, autoYear = null, autoNote = null, noteRevision = 0;
 let availabilitySequence = 0, availabilityKey = '', availabilityPending = null, addAvailability = {};
 let ratingsSequence = 0, ratingsKey = '', ratingsPending = null;
@@ -86,7 +87,7 @@ async function fillRatings(force = false) {
           $('add-note').value = stats.description; autoNote = stats.description;
         }
       }
-    } catch { if (sequence === ratingsSequence) renderRatings($('add-ratings'), {}, url); }
+    } catch { if (sequence === ratingsSequence) { ratingsKey = ''; renderRatings($('add-ratings'), {}, url); } }
     finally { if (sequence === ratingsSequence) ratingsPending = null; }
   })();
   ratingsPending = { key, promise }; return promise;
@@ -106,7 +107,7 @@ async function fillAvailability(force = false) {
       const result = await request('/api/kinopoisk/availability', { method: 'POST', body: JSON.stringify({ url, refresh: force }) });
       if (sequence !== availabilitySequence || cardKey($('add-url').value) !== key) return;
       addAvailability = result.availability;
-    } catch { if (sequence === availabilitySequence) addAvailability = { status: 'unknown', checkedAt: new Date().toISOString() }; }
+    } catch { if (sequence === availabilitySequence) { availabilityKey = ''; addAvailability = { status: 'unknown', checkedAt: new Date().toISOString() }; } }
     finally {
       if (sequence === availabilitySequence) { availabilityPending = null; showAvailability('availability-status', addAvailability, $('add-availability').value); }
     }
@@ -126,6 +127,7 @@ function metadataStatus(message, error = false, metadata = null) {
 }
 function resetLookup({ clearAuto = false } = {}) {
   clearTimeout(metadataTimer); metadataSequence++; metadataPending = null; metadataKey = '';
+  lookupFailed = false; errorIn('add-error', null);
   if (clearAuto) {
     if ($('add-title').value === autoTitle) $('add-title').value = '';
     if ($('add-year').value === autoYear) $('add-year').value = '';
@@ -149,10 +151,11 @@ function resetLookup({ clearAuto = false } = {}) {
 async function fillMetadata(force = false) {
   clearTimeout(metadataTimer);
   const key = metadataFormKey();
-  if (!force && key === metadataKey) return;
+  if (!force && key === metadataKey) return true;
   if (metadataPending?.key === key) return metadataPending.promise;
   const sequence = ++metadataSequence, titleBefore = $('add-title').value, yearBefore = $('add-year').value;
   const seasonValue = $('add-season').value;
+  metadataKey = ''; errorIn('add-error', null);
   $('fill-metadata').disabled = true; document.querySelector('.add-button').disabled = true;
   metadataStatus('Ищем названия, дату премьеры и описание…');
   const availabilityRequest = fillAvailability(force);
@@ -172,13 +175,15 @@ async function fillMetadata(force = false) {
       $('season-fields').hidden = metadata.kind !== 'series';
       $('add-details').open = true;
       metadataKey = metadataFormKey();
+      lookupFailed = false;
       const yearLabel = metadata.season ? `Выход ${metadata.season} сезона` : metadata.kind === 'series' ? 'Начало сериала' : 'Первая премьера';
       const result = metadata.releaseYear ? `${yearLabel}: ${metadata.releaseYear}${metadata.scheduled ? ' (ожидается)' : ''}.` : 'Названия найдены.';
       metadataStatus(`${result}${keptManual ? ' Ваши правки сохранены; кнопка «Заполнить» заменит поля.' : ''}${metadata.warnings.length ? ' ' + metadata.warnings.join(' ') : ''}`, false, metadata);
     } catch (error) {
       if (sequence !== metadataSequence) return;
-      metadataKey = key;
-      metadataStatus(error.name === 'TimeoutError' ? 'Источник не ответил вовремя. Попробуйте ещё раз или заполните вручную.' : error.message, true);
+      lookupFailed = true;
+      const interrupted = ['AbortError', 'TimeoutError', 'TypeError'].includes(error.name) || /fetch is aborted/i.test(error.message);
+      metadataStatus(interrupted ? 'Запрос прервался. Нажмите «Заполнить», чтобы повторить, или введите название вручную.' : error.message, true);
       $('add-details').open = true;
     } finally {
       await Promise.all([availabilityRequest, ratingsRequest]);
@@ -186,6 +191,8 @@ async function fillMetadata(force = false) {
         metadataPending = null; $('fill-metadata').disabled = false; document.querySelector('.add-button').disabled = adding;
       }
     }
+    if (sequence !== metadataSequence) return;
+    return metadataKey === metadataFormKey();
   })();
   metadataPending = { key, promise }; return promise;
 }
@@ -438,7 +445,12 @@ $('add-form').addEventListener('submit', async event => {
   const button = event.submitter || document.querySelector('.add-button'); button.disabled = true;
   try {
     if (looksLikeLink($('add-title').value) && !$('add-url').value.trim()) { $('add-url').value = $('add-title').value.trim(); resetLookup(); }
-    if ($('add-url').value.trim() && metadataFormKey() !== metadataKey) await fillMetadata();
+    // Only successful lookups satisfy a pasted link. A manual title still works offline.
+    const needsTitle = looksLikeLink($('add-title').value) || !$('add-title').value.trim();
+    if ($('add-url').value.trim() && metadataFormKey() !== metadataKey && (!lookupFailed || needsTitle)) {
+      const filled = await fillMetadata();
+      if (filled === undefined || (!filled && needsTitle)) return;
+    }
     const title = $('add-title').value.trim();
     if (!title) throw new Error('Введите название фильма.');
     if (looksLikeLink(title)) throw new Error('Не удалось заполнить название по ссылке. Введите его вручную в верхней строке.');
